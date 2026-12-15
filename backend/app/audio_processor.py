@@ -143,7 +143,7 @@ def load_native_audio(input_path: Path, work_dir: Path) -> tuple[np.ndarray, int
         except RuntimeError:
             pass
 
-    # For MP3/M4A (or fallback), decode with FFmpeg preserving native sample rate & channels.
+    # For MP3/M4A/MPEG/container formats, decode audio stream with FFmpeg preserving native SR & channels.
     ffmpeg_bin = _find_ffmpeg()
     native_wav = work_dir / "native_decoded.wav"
     _run_subprocess(
@@ -152,6 +152,7 @@ def load_native_audio(input_path: Path, work_dir: Path) -> tuple[np.ndarray, int
             "-y",
             "-i",
             str(input_path),
+            "-vn",
             "-c:a",
             "pcm_f32le",
             str(native_wav),
@@ -180,6 +181,7 @@ def prepare_diarization_wav(
                 "-y",
                 "-i",
                 str(input_path),
+                "-vn",
                 "-ac",
                 "1",
                 "-ar",
@@ -546,6 +548,28 @@ def process_audio_job(
         # Step B: Create 16 kHz mono WAV strictly for pyannote.
         report(JobStatus.DIARIZING, 25, "Preparing 16 kHz mono stream for AI speaker detection...")
         wav_16k = prepare_diarization_wav(input_path, original_audio, sample_rate, work_dir)
+
+        # Ensure browser WaveSurfer preview works for container formats like .mpeg/.mpg/.mp4.
+        if job_id and input_path.suffix.lower() in {".mpeg", ".mpg", ".mp4", ".webm", ".aac", ".opus"}:
+            try:
+                ffmpeg_bin = _find_ffmpeg()
+                preview_mp3 = output_dir.parent / "original_preview.mp3"
+                _run_subprocess(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-i",
+                        str(input_path),
+                        "-vn",
+                        "-c:a",
+                        "libmp3lame",
+                        "-b:a",
+                        bitrate,
+                        str(preview_mp3),
+                    ]
+                )
+            except Exception as exc:
+                logger.warning("Could not create browser preview MP3 for %s: %s", input_path.name, exc)
 
         # Step C: Run diarization.
         report(JobStatus.DIARIZING, 40, "Running AI speaker diarization (pyannote)...")

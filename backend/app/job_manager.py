@@ -227,6 +227,9 @@ class JobManager:
 
     def get_original_audio_path(self, job_id: str) -> Optional[Path]:
         job_dir = self._job_dir(job_id)
+        preview = job_dir / "original_preview.mp3"
+        if preview.exists():
+            return preview
         matches = list(job_dir.glob("original.*"))
         return matches[0] if matches else None
 

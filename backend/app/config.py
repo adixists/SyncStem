@@ -37,7 +37,19 @@ class Settings(BaseModel):
         )
     )
 
-    supported_extensions: tuple[str, ...] = (".mp3", ".wav", ".m4a", ".flac", ".ogg")
+    supported_extensions: tuple[str, ...] = (
+        ".mp3",
+        ".wav",
+        ".m4a",
+        ".flac",
+        ".ogg",
+        ".mpeg",
+        ".mpg",
+        ".mp4",
+        ".aac",
+        ".opus",
+        ".webm",
+    )
     diarization_model: str = "pyannote/speaker-diarization-community-1"
     mp3_bitrate: str = "192k"
 

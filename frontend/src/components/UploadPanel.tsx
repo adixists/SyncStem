@@ -23,7 +23,19 @@ interface UploadPanelProps {
   errorMessage: string | null;
 }
 
-const ACCEPTED_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.flac', '.ogg'];
+const ACCEPTED_EXTENSIONS = [
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.flac',
+  '.ogg',
+  '.mpeg',
+  '.mpg',
+  '.mp4',
+  '.aac',
+  '.opus',
+  '.webm',
+];
 
 interface PresetOption {
   id: string;
@@ -124,7 +136,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : '';
     if (!ACCEPTED_EXTENSIONS.includes(ext)) {
       setLocalError(
-        `Unsupported format "${ext || 'unknown'}". Please select an MP3, WAV, M4A, FLAC, or OGG file.`,
+        `Unsupported format "${ext || 'unknown'}". Supported formats: MP3, WAV, M4A, FLAC, OGG, MPEG, MP4, AAC, OPUS, WEBM.`,
       );
       return;
     }
@@ -241,7 +253,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".mp3,.wav,.m4a,.flac,.ogg,audio/*"
+            accept=".mp3,.wav,.m4a,.flac,.ogg,.mpeg,.mpg,.mp4,.aac,.opus,.webm,audio/*,video/mpeg,video/mp4"
             className="hidden"
             onChange={(e) => validateAndSelectFile(e.target.files?.[0])}
           />
@@ -320,10 +332,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 </span>
               </p>
               <p className="mt-1.5 text-xs text-slate-400">
-                MP3, WAV, M4A, FLAC, OGG • Native sample rate &amp; stereo channels preserved
+                MP3, WAV, M4A, MPEG, MP4, FLAC, OGG • Native sample rate &amp; stereo channels preserved
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {['MP3', 'WAV', 'M4A', 'FLAC'].map((fmt) => (
+                {['MP3', 'MPEG', 'WAV', 'M4A', 'MP4', 'FLAC'].map((fmt) => (
                   <span
                     key={fmt}
                     className="inline-flex items-center gap-1 rounded-md border border-studio-border bg-studio-bg/70 px-2 py-0.5 font-mono text-[10px] text-slate-400"

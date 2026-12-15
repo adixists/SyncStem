@@ -205,3 +205,73 @@ def test_process_audio_job_mp3_exact_duration_with_ffmpeg(tmp_path: Path) -> Non
         assert stem_path.exists()
         stem_ms = probe_duration_ms(stem_path)
         assert abs(stem_ms - input_duration_ms) <= 5.0
+
+
+def test_process_audio_job_mpeg_container_support(tmp_path: Path) -> None:
+    import subprocess
+    import pytest
+
+    try:
+        ffmpeg_bin = _find_ffmpeg()
+    except RuntimeError:
+        pytest.skip("FFmpeg not installed")
+
+    sr = 44100
+    duration_sec = 4.0
+    t = np.linspace(0.0, duration_sec, int(sr * duration_sec), endpoint=False, dtype=np.float32)
+
+    audio = np.zeros((len(t), 2), dtype=np.float32)
+    m1 = (t >= 0.2) & (t <= 1.7)
+    m2 = (t >= 2.0) & (t <= 3.6)
+    audio[m1, :] = 0.4 * np.sin(2 * np.pi * 400 * t[m1])[:, None]
+    audio[m2, :] = 0.4 * np.sin(2 * np.pi * 600 * t[m2])[:, None]
+
+    raw_wav = tmp_path / "source.wav"
+    input_mpeg = tmp_path / "podcast.mp3.mpeg"
+    sf.write(str(raw_wav), audio, sr)
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(raw_wav),
+            "-c:a",
+            "mp2",
+            "-b:a",
+            "192k",
+            "-f",
+            "mpeg",
+            str(input_mpeg),
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    input_duration_ms = probe_duration_ms(input_mpeg)
+
+    def mock_diarize(wav_16k, num_speakers, min_speakers, max_speakers):
+        return [
+            RawDiarizationSegment(start_sec=0.2, end_sec=1.7, speaker_label="SPEAKER_00"),
+            RawDiarizationSegment(start_sec=2.0, end_sec=3.6, speaker_label="SPEAKER_01"),
+        ]
+
+    job_dir = tmp_path / "job"
+    output_dir = job_dir / "stems"
+    result = process_audio_job(
+        input_path=input_mpeg,
+        output_dir=output_dir,
+        params=JobProcessingParams(num_speakers=2),
+        diarize_fn=mock_diarize,
+        job_id="testjob1",
+        export_format="mp3",
+    )
+
+    assert len(result.speakers) == 2
+    assert (job_dir / "original_preview.mp3").exists()
+    for spk in result.speakers:
+        stem_path = output_dir / spk.filename
+        assert stem_path.exists()
+        stem_ms = probe_duration_ms(stem_path)
+        assert abs(stem_ms - result.audio_metadata.duration_ms) <= 5.0
+        assert abs(stem_ms - input_duration_ms) <= 30.0
