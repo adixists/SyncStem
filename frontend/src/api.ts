@@ -30,6 +30,7 @@ export async function uploadAudioJob(options: UploadOptions): Promise<{ job_id: 
     formData.append('max_speakers', String(options.maxSpeakers));
   }
   formData.append('merge_gap_ms', String(options.mergeGapMs));
+  formData.append('overlap_mode', options.overlapMode);
 
   const res = await fetch(`${API_BASE}/upload`, {
     method: 'POST',

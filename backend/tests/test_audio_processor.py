@@ -275,3 +275,51 @@ def test_process_audio_job_mpeg_container_support(tmp_path: Path) -> None:
         stem_ms = probe_duration_ms(stem_path)
         assert abs(stem_ms - result.audio_metadata.duration_ms) <= 5.0
         assert abs(stem_ms - input_duration_ms) <= 30.0
+
+
+def test_exclusive_and_duck_overlap_modes_and_peaks() -> None:
+    from app.audio_processor import compute_duck_intervals, compute_waveform_peaks
+    from app.models import OverlapMode
+
+    raw = [
+        RawDiarizationSegment(start_sec=0.0, end_sec=3.0, speaker_label="SPEAKER_00"),
+        # Shorter overlapping interjection inside SPEAKER_00's turn
+        RawDiarizationSegment(start_sec=1.0, end_sec=1.6, speaker_label="SPEAKER_01"),
+    ]
+
+    # Exclusive mode: zero overlapping turns remain in processed segments, overlaps still flagged
+    excl_segs, excl_overlaps, _ = post_process_segments(
+        raw_segments=raw,
+        total_duration_sec=3.5,
+        merge_gap_ms=250,
+        padding_ms=30,
+        overlap_mode=OverlapMode.EXCLUSIVE,
+    )
+    assert len(excl_overlaps) == 1
+    assert len(excl_segs) == 1
+    assert excl_segs[0].speaker_id == "speaker_1"
+    assert excl_segs[0].start_sec == 0.0
+
+    # Duck mode: secondary speaker is ducked during overlap
+    duck_segs, _, _ = post_process_segments(
+        raw_segments=raw,
+        total_duration_sec=3.5,
+        merge_gap_ms=250,
+        padding_ms=30,
+        overlap_mode=OverlapMode.DUCK,
+    )
+    duck_map = compute_duck_intervals(duck_segs)
+    assert "speaker_2" in duck_map
+    assert "speaker_1" not in duck_map
+
+    sr = 16000
+    original = np.ones((int(3.5 * sr), 1), dtype=np.float32)
+    spk2_segs = [s for s in duck_segs if s.speaker_id == "speaker_2"]
+    ducked_track = build_speaker_track(
+        original, sr, spk2_segs, fade_ms=15, duck_intervals=duck_map["speaker_2"], duck_gain=0.25
+    )
+    assert np.isclose(ducked_track[int(1.3 * sr), 0], 0.25, atol=1e-4)
+
+    peaks = compute_waveform_peaks(ducked_track, num_bins=200)
+    assert len(peaks) == 200
+    assert all(-1.0 <= v <= 1.0 for v in peaks)

@@ -6,6 +6,8 @@ export type JobStatus =
   | 'completed'
   | 'failed';
 
+export type OverlapMode = 'exclusive' | 'duck' | 'preserve';
+
 export interface SpeakerSegment {
   speaker_id: string;
   raw_label: string;
@@ -34,6 +36,7 @@ export interface SpeakerTrackInfo {
   exported_duration_ms: number;
   download_url: string;
   stream_url: string;
+  peaks?: number[];
 }
 
 export interface AudioMetadata {
@@ -53,6 +56,7 @@ export interface JobProcessingParams {
   merge_gap_ms: number;
   padding_ms: number;
   fade_ms: number;
+  overlap_mode?: OverlapMode;
 }
 
 export interface JobResponse {
@@ -71,6 +75,7 @@ export interface JobResponse {
   segments: SpeakerSegment[];
   overlaps: OverlapInterval[];
   original_audio_url: string | null;
+  original_peaks?: number[];
   download_all_url: string | null;
 }
 
@@ -88,4 +93,5 @@ export interface UploadOptions {
   minSpeakers: number;
   maxSpeakers: number;
   mergeGapMs: number;
+  overlapMode: OverlapMode;
 }

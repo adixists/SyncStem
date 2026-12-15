@@ -17,6 +17,14 @@ class JobStatus(str, Enum):
     FAILED = "failed"
 
 
+class OverlapMode(str, Enum):
+    """How simultaneous multi-speaker speech is handled in exported stems."""
+
+    EXCLUSIVE = "exclusive"
+    DUCK = "duck"
+    PRESERVE = "preserve"
+
+
 class SpeakerSegment(BaseModel):
     """A single time-aligned speech interval for one speaker."""
 
@@ -51,6 +59,7 @@ class SpeakerTrackInfo(BaseModel):
     exported_duration_ms: float
     download_url: str
     stream_url: str
+    peaks: list[float] = Field(default_factory=list)
 
 
 class AudioMetadata(BaseModel):
@@ -74,6 +83,7 @@ class JobProcessingParams(BaseModel):
     merge_gap_ms: int = 250
     padding_ms: int = 30
     fade_ms: int = 15
+    overlap_mode: OverlapMode = OverlapMode.EXCLUSIVE
 
 
 class UploadResponse(BaseModel):
@@ -102,6 +112,7 @@ class JobResponse(BaseModel):
     segments: list[SpeakerSegment] = Field(default_factory=list)
     overlaps: list[OverlapInterval] = Field(default_factory=list)
     original_audio_url: Optional[str] = None
+    original_peaks: list[float] = Field(default_factory=list)
     download_all_url: Optional[str] = None
 
 

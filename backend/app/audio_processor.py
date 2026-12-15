@@ -19,6 +19,7 @@ from app.models import (
     JobProcessingParams,
     JobStatus,
     OverlapInterval,
+    OverlapMode,
     SpeakerSegment,
     SpeakerTrackInfo,
 )
@@ -37,7 +38,71 @@ class ProcessingResult:
     speakers: list[SpeakerTrackInfo]
     segments: list[SpeakerSegment]
     overlaps: list[OverlapInterval]
+    original_peaks: list[float]
     timestamps_json_path: Path
+
+
+def compute_waveform_peaks(audio: np.ndarray, num_bins: int = 1200) -> list[float]:
+    """
+    Downsample a float32 audio array (N, C) or (N,) into interleaved [max, min]
+    peak pairs for instant browser WaveSurfer rendering without full RAM decoding.
+    """
+    if audio.size == 0:
+        return []
+    mono = audio.mean(axis=1) if audio.ndim == 2 else audio
+    n = len(mono)
+    num_pairs = min(max(1, num_bins // 2), n)
+
+    step = n // num_pairs
+    usable = step * num_pairs
+    if step >= 1 and usable > 0:
+        chunks = mono[:usable].reshape(num_pairs, step)
+        pos = chunks.max(axis=1)
+        neg = chunks.min(axis=1)
+    else:
+        pos = mono
+        neg = mono
+
+    peak_abs = float(max(np.max(np.abs(pos)), np.max(np.abs(neg)), 1e-6))
+    if peak_abs > 1.0:
+        pos = pos / peak_abs
+        neg = neg / peak_abs
+
+    interleaved = np.empty(len(pos) * 2, dtype=np.float32)
+    interleaved[0::2] = np.clip(pos, -1.0, 1.0)
+    interleaved[1::2] = np.clip(neg, -1.0, 1.0)
+    return [round(float(v), 4) for v in interleaved]
+
+
+def compute_peaks_from_file(audio_path: Path, num_bins: int = 1200) -> list[float]:
+    """Stream an audio file at 1 kHz mono via FFmpeg to compute lightweight waveform peaks."""
+    ffmpeg_bin = _find_ffmpeg()
+    proc = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-v",
+            "error",
+            "-i",
+            str(audio_path),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "1000",
+            "-f",
+            "f32le",
+            "-",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        raise RuntimeError(
+            f"Failed to compute waveform peaks for {audio_path.name}: {proc.stderr.decode(errors='ignore')}"
+        )
+    mono = np.frombuffer(proc.stdout, dtype=np.float32)
+    return compute_waveform_peaks(mono, num_bins=num_bins)
 
 
 def _find_winget_binary(name: str) -> Optional[str]:
@@ -285,21 +350,104 @@ def detect_overlaps(segments: list[SpeakerSegment]) -> list[OverlapInterval]:
     return overlaps
 
 
+def resolve_exclusive_segments(segments: list[SpeakerSegment]) -> list[SpeakerSegment]:
+    """
+    Resolve any overlapping multi-speaker intervals so every timestamp belongs to at most
+    one dominant speaker (longest active turn wins, preventing doubled voices across stems).
+    """
+    if not segments:
+        return []
+
+    boundaries = sorted({seg.start_sec for seg in segments} | {seg.end_sec for seg in segments})
+    chosen: list[tuple[float, float, str, str]] = []
+
+    for i in range(len(boundaries) - 1):
+        t0, t1 = boundaries[i], boundaries[i + 1]
+        if t1 - t0 < 1e-4:
+            continue
+        mid = 0.5 * (t0 + t1)
+        active = [seg for seg in segments if seg.start_sec <= mid <= seg.end_sec]
+        if not active:
+            continue
+        winner = max(
+            active,
+            key=lambda s: (round(s.duration_sec, 4), -s.start_sec, s.speaker_id),
+        )
+        if (
+            chosen
+            and chosen[-1][2] == winner.speaker_id
+            and abs(chosen[-1][1] - t0) < 1e-3
+        ):
+            prev_s, _, spk_id, raw_lbl = chosen[-1]
+            chosen[-1] = (prev_s, t1, spk_id, raw_lbl)
+        else:
+            chosen.append((t0, t1, winner.speaker_id, winner.raw_label))
+
+    return [
+        SpeakerSegment(
+            speaker_id=spk_id,
+            raw_label=raw_lbl,
+            start_sec=round(s, 4),
+            end_sec=round(e, 4),
+            duration_sec=round(e - s, 4),
+            is_overlapping=False,
+            overlapping_speakers=[],
+        )
+        for s, e, spk_id, raw_lbl in chosen
+        if round(e - s, 4) > 0.0
+    ]
+
+
+def compute_duck_intervals(segments: list[SpeakerSegment]) -> dict[str, list[tuple[float, float]]]:
+    """
+    For 'duck' overlap mode, identify intervals where each speaker is secondary to a
+    simultaneous speaker with a longer active turn.
+    """
+    if not segments:
+        return {}
+    boundaries = sorted({seg.start_sec for seg in segments} | {seg.end_sec for seg in segments})
+    duck_map: dict[str, list[tuple[float, float]]] = {}
+
+    for i in range(len(boundaries) - 1):
+        t0, t1 = boundaries[i], boundaries[i + 1]
+        if t1 - t0 < 1e-4:
+            continue
+        mid = 0.5 * (t0 + t1)
+        active = [seg for seg in segments if seg.start_sec <= mid <= seg.end_sec]
+        if len(active) < 2:
+            continue
+        winner = max(
+            active,
+            key=lambda s: (round(s.duration_sec, 4), -s.start_sec, s.speaker_id),
+        )
+        for seg in active:
+            if seg.speaker_id != winner.speaker_id:
+                ivs = duck_map.setdefault(seg.speaker_id, [])
+                if ivs and abs(ivs[-1][1] - t0) < 1e-3:
+                    ivs[-1] = (ivs[-1][0], t1)
+                else:
+                    ivs.append((t0, t1))
+    return duck_map
+
+
 def post_process_segments(
     raw_segments: list[RawDiarizationSegment],
     total_duration_sec: float,
     merge_gap_ms: int = 250,
     padding_ms: int = 30,
+    overlap_mode: OverlapMode = OverlapMode.PRESERVE,
+    min_blip_ms: int = 80,
 ) -> tuple[list[SpeakerSegment], list[OverlapInterval], dict[str, str]]:
     """
-    Step D: Merge micro-pauses per speaker, apply boundary padding clamped to [0, duration],
-    assign canonical speaker_1..speaker_K IDs, and flag overlapping speech intervals.
+    Step D: Filter micro-blips, merge micro-pauses per speaker, apply boundary padding
+    clamped to [0, duration], assign canonical speaker_1..speaker_K IDs, and handle overlaps.
     """
     if not raw_segments:
         return [], [], {}
 
     merge_gap_sec = max(0.0, merge_gap_ms / 1000.0)
     pad_sec = max(0.0, padding_ms / 1000.0)
+    min_blip_sec = max(0.0, min_blip_ms / 1000.0)
 
     grouped: dict[str, list[tuple[float, float]]] = {}
     for seg in raw_segments:
@@ -323,12 +471,17 @@ def post_process_segments(
         speaker_id = label_to_id[raw_lbl]
         # 1. Merge gaps smaller than merge_gap_ms.
         merged = _merge_intervals(grouped[raw_lbl], max_gap_sec=merge_gap_sec)
-        # 2. Add boundary padding clamped to [0, total_duration_sec].
+        # 2. Drop isolated ultra-short frame blips (<80ms) if the speaker has longer turns.
+        if min_blip_sec > 0.0:
+            long_merged = [iv for iv in merged if (iv[1] - iv[0]) >= min_blip_sec]
+            if long_merged:
+                merged = long_merged
+        # 3. Add boundary padding clamped to [0, total_duration_sec].
         padded = [
             (max(0.0, s - pad_sec), min(total_duration_sec, e + pad_sec))
             for s, e in merged
         ]
-        # 3. Re-merge any segments that now touch or overlap due to padding.
+        # 4. Re-merge any segments that now touch or overlap due to padding.
         final_intervals = _merge_intervals(padded, max_gap_sec=0.0)
 
         for s, e in final_intervals:
@@ -347,6 +500,10 @@ def post_process_segments(
 
     processed.sort(key=lambda s: (s.start_sec, s.end_sec, s.speaker_id))
     overlaps = detect_overlaps(processed)
+
+    if overlap_mode == OverlapMode.EXCLUSIVE:
+        processed = resolve_exclusive_segments(processed)
+        return processed, overlaps, label_to_id
 
     # Annotate segments with overlap flags for UI and timestamp JSON metadata.
     if overlaps:
@@ -379,6 +536,8 @@ def build_speaker_track(
     sample_rate: int,
     segments: list[SpeakerSegment],
     fade_ms: int = 15,
+    duck_intervals: Optional[list[tuple[float, float]]] = None,
+    duck_gain: float = 0.25,
 ) -> np.ndarray:
     """
     Steps E & F: Allocate a zeroed float32 array matching original_audio's exact shape
@@ -406,6 +565,23 @@ def build_speaker_track(
             slice_audio[-eff_fade:] *= fade_out
 
         track[start_sample:end_sample] = slice_audio
+
+    if duck_intervals:
+        gain_env = np.ones(total_samples, dtype=np.float32)
+        for d_start, d_end in duck_intervals:
+            s_idx = max(0, min(total_samples, int(round(d_start * sample_rate))))
+            e_idx = max(s_idx, min(total_samples, int(round(d_end * sample_rate))))
+            if e_idx <= s_idx:
+                continue
+            gain_env[s_idx:e_idx] = duck_gain
+            ramp = min(fade_samples_target, (e_idx - s_idx) // 2)
+            if ramp > 0:
+                t = np.linspace(0.0, np.pi, ramp, dtype=np.float32)
+                down = 1.0 - (1.0 - duck_gain) * 0.5 * (1.0 - np.cos(t))
+                up = duck_gain + (1.0 - duck_gain) * 0.5 * (1.0 - np.cos(t))
+                gain_env[s_idx : s_idx + ramp] = np.minimum(gain_env[s_idx : s_idx + ramp], down)
+                gain_env[e_idx - ramp : e_idx] = np.minimum(gain_env[e_idx - ramp : e_idx], up)
+        track *= gain_env[:, np.newaxis]
 
     return track
 
@@ -546,6 +722,8 @@ def process_audio_job(
             format=input_path.suffix.lstrip(".").lower() or "mp3",
         )
 
+        original_peaks = compute_waveform_peaks(original_audio)
+
         # Step B: Create 16 kHz mono WAV strictly for pyannote.
         report(JobStatus.DIARIZING, 25, "Preparing 16 kHz mono stream for AI speaker detection...")
         wav_16k = prepare_diarization_wav(input_path, original_audio, sample_rate, work_dir)
@@ -574,9 +752,15 @@ def process_audio_job(
 
         # Step C: Run diarization with granular sub-step progress when supported.
         report(JobStatus.DIARIZING, 35, "Running AI speaker diarization (pyannote)...")
-        sig = inspect.signature(diarize_fn)
-        if "progress_cb" in sig.parameters:
-            raw_segments = diarize_fn(
+        diarize_self = getattr(diarize_fn, "__self__", None)
+        exclusive_raw_segments: Optional[list[RawDiarizationSegment]] = None
+
+        if (
+            params.overlap_mode == OverlapMode.EXCLUSIVE
+            and diarize_self is not None
+            and hasattr(diarize_self, "diarize_dual")
+        ):
+            raw_segments, exclusive_raw_segments = diarize_self.diarize_dual(
                 wav_16k,
                 params.num_speakers,
                 params.min_speakers,
@@ -584,25 +768,62 @@ def process_audio_job(
                 progress_cb=lambda pct, msg: report(JobStatus.DIARIZING, pct, msg),
             )
         else:
-            raw_segments = diarize_fn(
-                wav_16k,
-                params.num_speakers,
-                params.min_speakers,
-                params.max_speakers,
-            )
+            sig = inspect.signature(diarize_fn)
+            if "progress_cb" in sig.parameters:
+                raw_segments = diarize_fn(
+                    wav_16k,
+                    params.num_speakers,
+                    params.min_speakers,
+                    params.max_speakers,
+                    progress_cb=lambda pct, msg: report(JobStatus.DIARIZING, pct, msg),
+                )
+            else:
+                raw_segments = diarize_fn(
+                    wav_16k,
+                    params.num_speakers,
+                    params.min_speakers,
+                    params.max_speakers,
+                )
+
         if not raw_segments:
             raise RuntimeError(
                 "No speech segments were detected in the audio recording. "
                 "Ensure the file contains audible speech."
             )
 
-        # Step D: Merge micro-pauses, apply boundary padding, and detect overlaps.
-        report(JobStatus.SPLITTING, 65, "Aligning speaker timestamps and detecting overlaps...")
-        segments, overlaps, label_to_id = post_process_segments(
-            raw_segments=raw_segments,
-            total_duration_sec=duration_sec,
-            merge_gap_ms=params.merge_gap_ms,
-            padding_ms=params.padding_ms,
+        # Step D: Merge micro-pauses, apply boundary padding, and resolve/detect overlaps.
+        report(JobStatus.SPLITTING, 65, "Aligning speaker timestamps and resolving overlaps...")
+        if params.overlap_mode == OverlapMode.EXCLUSIVE and exclusive_raw_segments:
+            # Compute overlap metadata from raw multi-label diarization, and clean single-speaker
+            # turns from pyannote's exclusive diarization reconstruction.
+            _, raw_overlaps, _ = post_process_segments(
+                raw_segments=raw_segments,
+                total_duration_sec=duration_sec,
+                merge_gap_ms=params.merge_gap_ms,
+                padding_ms=0,
+                overlap_mode=OverlapMode.PRESERVE,
+            )
+            segments, _, label_to_id = post_process_segments(
+                raw_segments=exclusive_raw_segments,
+                total_duration_sec=duration_sec,
+                merge_gap_ms=params.merge_gap_ms,
+                padding_ms=params.padding_ms,
+                overlap_mode=OverlapMode.EXCLUSIVE,
+            )
+            overlaps = raw_overlaps
+        else:
+            segments, overlaps, label_to_id = post_process_segments(
+                raw_segments=raw_segments,
+                total_duration_sec=duration_sec,
+                merge_gap_ms=params.merge_gap_ms,
+                padding_ms=params.padding_ms,
+                overlap_mode=params.overlap_mode,
+            )
+
+        duck_map = (
+            compute_duck_intervals(segments)
+            if params.overlap_mode == OverlapMode.DUCK
+            else {}
         )
 
         # Group processed segments by speaker_id.
@@ -637,7 +858,9 @@ def process_audio_job(
                 sample_rate=sample_rate,
                 segments=spk_segments,
                 fade_ms=params.fade_ms,
+                duck_intervals=duck_map.get(speaker_id),
             )
+            stem_peaks = compute_waveform_peaks(track)
 
             # Step G: Export MP3 and verify exact duration match.
             report(
@@ -675,6 +898,7 @@ def process_audio_job(
                     exported_duration_ms=exported_ms,
                     download_url=download_url,
                     stream_url=stream_url,
+                    peaks=stem_peaks,
                 )
             )
 
@@ -694,5 +918,6 @@ def process_audio_job(
             speakers=speakers_info,
             segments=segments,
             overlaps=overlaps,
+            original_peaks=original_peaks,
             timestamps_json_path=timestamps_path,
         )

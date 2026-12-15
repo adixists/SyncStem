@@ -18,6 +18,8 @@ interface WaveformTrackRowProps {
   title: string;
   subtitle: string;
   streamUrl: string;
+  peaks?: number[];
+  durationSec?: number;
   downloadUrl?: string;
   downloadFilename?: string;
   waveColor: string;
@@ -53,6 +55,8 @@ export const WaveformTrackRow: React.FC<WaveformTrackRowProps> = ({
   title,
   subtitle,
   streamUrl,
+  peaks,
+  durationSec,
   downloadUrl,
   downloadFilename,
   waveColor,
@@ -117,9 +121,17 @@ export const WaveformTrackRow: React.FC<WaveformTrackRowProps> = ({
     setIsLoaded(false);
     setLoadError(null);
 
+    const hasPrecomputedPeaks = Boolean(peaks && peaks.length > 0 && durationSec && durationSec > 0);
     const ws = WaveSurfer.create({
       container: containerRef.current,
       url: streamUrl,
+      backend: 'MediaElement',
+      ...(hasPrecomputedPeaks
+        ? {
+            peaks: [peaks!],
+            duration: durationSec!,
+          }
+        : {}),
       waveColor,
       progressColor,
       cursorColor: '#f8fafc',

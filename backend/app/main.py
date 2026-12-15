@@ -1,5 +1,6 @@
 """FastAPI application entrypoint and REST endpoints for VoiceStem."""
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Optional
@@ -14,6 +15,7 @@ from app.models import (
     JobProcessingParams,
     JobResponse,
     JobStatus,
+    OverlapMode,
     RenameSpeakersRequest,
     UploadResponse,
 )
@@ -62,6 +64,7 @@ def create_app(job_manager: Optional[JobManager] = None) -> FastAPI:
         min_speakers: int = Form(default=2),
         max_speakers: int = Form(default=6),
         merge_gap_ms: int = Form(default=250),
+        overlap_mode: OverlapMode = Form(default=OverlapMode.EXCLUSIVE),
     ) -> UploadResponse:
         if not file.filename:
             raise HTTPException(status_code=400, detail="Uploaded file must have a filename.")
@@ -94,6 +97,7 @@ def create_app(job_manager: Optional[JobManager] = None) -> FastAPI:
             min_speakers=min_speakers,
             max_speakers=max_speakers,
             merge_gap_ms=merge_gap_ms,
+            overlap_mode=overlap_mode,
         )
 
         job = manager.create_job(
@@ -114,6 +118,12 @@ def create_app(job_manager: Optional[JobManager] = None) -> FastAPI:
         job = manager.get_job(job_id)
         if not job:
             raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
+        if job.status == JobStatus.COMPLETED and (
+            not job.original_peaks or any(not spk.peaks for spk in job.speakers)
+        ):
+            updated = await asyncio.to_thread(manager.ensure_job_peaks, job_id)
+            if updated is not None:
+                job = updated
         return job
 
     @app.patch("/api/jobs/{job_id}/speakers", response_model=JobResponse)

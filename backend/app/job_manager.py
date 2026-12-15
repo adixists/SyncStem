@@ -14,6 +14,7 @@ import zipfile
 
 from app.audio_processor import (
     DiarizeFn,
+    compute_peaks_from_file,
     process_audio_job,
     write_timestamps_json,
 )
@@ -214,6 +215,7 @@ class JobManager:
                         "segments": result.segments,
                         "overlaps": result.overlaps,
                         "original_audio_url": f"/api/jobs/{job_id}/original",
+                        "original_peaks": result.original_peaks,
                         "download_all_url": f"/api/jobs/{job_id}/download-all",
                     }
                 )
@@ -247,6 +249,49 @@ class JobManager:
     def get_speaker_track_path(self, job_id: str, speaker_id: str) -> Optional[Path]:
         track_path = self._job_dir(job_id) / "stems" / f"{speaker_id}.mp3"
         return track_path if track_path.exists() else None
+
+    def ensure_job_peaks(self, job_id: str) -> Optional[JobResponse]:
+        """Compute and persist lightweight waveform peaks if missing on a completed job."""
+        job = self.get_job(job_id)
+        if not job or job.status != JobStatus.COMPLETED:
+            return job
+        needs_orig = not job.original_peaks
+        needs_stems = any(not spk.peaks for spk in job.speakers)
+        if not needs_orig and not needs_stems:
+            return job
+
+        orig_peaks = job.original_peaks
+        if needs_orig:
+            orig_path = self.get_original_audio_path(job_id)
+            if orig_path and orig_path.exists():
+                try:
+                    orig_peaks = compute_peaks_from_file(orig_path)
+                except Exception as exc:
+                    logger.warning("Failed computing original peaks for %s: %s", job_id, exc)
+
+        updated_speakers = []
+        for spk in job.speakers:
+            if spk.peaks:
+                updated_speakers.append(spk)
+                continue
+            stem_path = self.get_speaker_track_path(job_id, spk.speaker_id)
+            peaks: list[float] = []
+            if stem_path and stem_path.exists():
+                try:
+                    peaks = compute_peaks_from_file(stem_path)
+                except Exception as exc:
+                    logger.warning("Failed computing stem peaks for %s/%s: %s", job_id, spk.speaker_id, exc)
+            updated_speakers.append(spk.model_copy(update={"peaks": peaks}))
+
+        updated_job = job.model_copy(
+            update={
+                "original_peaks": orig_peaks,
+                "speakers": updated_speakers,
+                "updated_at": _utc_now_iso(),
+            }
+        )
+        self._save_job(updated_job)
+        return updated_job
 
     def rename_speakers(self, job_id: str, names: dict[str, str]) -> Optional[JobResponse]:
         """Update custom display names & download filenames for speakers in a completed job."""

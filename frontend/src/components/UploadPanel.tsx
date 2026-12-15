@@ -14,7 +14,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import type { UploadOptions } from '../types';
+import type { OverlapMode, UploadOptions } from '../types';
 import { formatClockTime, formatFileSize } from '../utils';
 
 interface UploadPanelProps {
@@ -113,6 +113,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   const [minSpeakers, setMinSpeakers] = useState<number>(2);
   const [maxSpeakers, setMaxSpeakers] = useState<number>(6);
   const [mergeGapMs, setMergeGapMs] = useState<number>(250);
+  const [overlapMode, setOverlapMode] = useState<OverlapMode>('exclusive');
 
   useEffect(() => {
     if (!selectedFile) {
@@ -190,6 +191,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       minSpeakers,
       maxSpeakers,
       mergeGapMs,
+      overlapMode,
     });
   };
 
@@ -484,6 +486,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                     </select>
                   </label>
                 </div>
+                <p className="text-[11px] leading-snug text-indigo-300/80">
+                  Tip: For a 2-person interview, picking <strong>Exact → 2</strong> prevents one
+                  voice from splitting into an extra speaker.
+                </p>
               </div>
             )}
           </div>
@@ -519,6 +525,60 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               <span className="text-slate-500">── {mergeGapMs}ms bridged ──</span>
               <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-indigo-300">Speech</span>
             </div>
+          </div>
+        </div>
+
+        {/* Overlap Handling Selector */}
+        <div className="mt-5 rounded-xl border border-studio-border bg-studio-surface/60 p-4">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
+              <Layers className="h-4 w-4 text-amber-400" />
+              <span>Overlap &amp; Crosstalk Handling</span>
+            </div>
+            <span className="text-xs text-slate-400">
+              Prevents both speakers&apos; voices from bleeding into one track
+            </span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            {[
+              {
+                id: 'exclusive' as OverlapMode,
+                title: 'Clean Isolation',
+                badge: 'Recommended',
+                desc: 'Assigns every moment to 1 dominant speaker so voices never double.',
+              },
+              {
+                id: 'duck' as OverlapMode,
+                title: 'Smart Duck (-12 dB)',
+                badge: 'Balanced',
+                desc: 'Keeps interruptions audible while ducking the secondary speaker.',
+              },
+              {
+                id: 'preserve' as OverlapMode,
+                title: 'Keep Both Full',
+                badge: 'Raw',
+                desc: 'Retains full overlapping audio on every active track.',
+              },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setOverlapMode(opt.id)}
+                className={`rounded-xl border p-3 text-left transition ${
+                  overlapMode === opt.id
+                    ? 'border-indigo-400/70 bg-indigo-500/15 shadow-sm'
+                    : 'border-studio-border bg-studio-bg/60 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-100">{opt.title}</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+                    {opt.badge}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-slate-400">{opt.desc}</p>
+              </button>
+            ))}
           </div>
         </div>
 

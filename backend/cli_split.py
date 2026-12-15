@@ -17,7 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.audio_processor import process_audio_job
 from app.config import get_settings
 from app.diarization import DiarizationEngine
-from app.models import JobProcessingParams, JobStatus
+from app.models import JobProcessingParams, JobStatus, OverlapMode
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,6 +50,13 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=15,
         help="Cosine fade-in/fade-out duration in ms at slice boundaries (default: 15).",
+    )
+    parser.add_argument(
+        "--overlap-mode",
+        type=str,
+        default="exclusive",
+        choices=["exclusive", "duck", "preserve"],
+        help="How overlapping speech is handled: exclusive (no doubled voices, default), duck (-12dB), or preserve.",
     )
     parser.add_argument(
         "--output-dir",
@@ -104,6 +111,7 @@ def main() -> int:
         merge_gap_ms=args.merge_gap_ms,
         padding_ms=args.padding_ms,
         fade_ms=args.fade_ms,
+        overlap_mode=OverlapMode(args.overlap_mode),
     )
 
     def on_progress(status: JobStatus, pct: int, message: str) -> None:

@@ -94,15 +94,30 @@ class DiarizationEngine:
             self._pipeline = pipeline
             return self._pipeline
 
-    def diarize(
+    def _extract_segments(self, annotation: Any) -> list[RawDiarizationSegment]:
+        segments: list[RawDiarizationSegment] = []
+        for turn, _, speaker_label in annotation.itertracks(yield_label=True):
+            start = float(turn.start)
+            end = float(turn.end)
+            if end > start:
+                segments.append(
+                    RawDiarizationSegment(
+                        start_sec=start,
+                        end_sec=end,
+                        speaker_label=str(speaker_label),
+                    )
+                )
+        segments.sort(key=lambda s: (s.start_sec, s.end_sec, s.speaker_label))
+        return segments
+
+    def _run_pipeline(
         self,
         wav_16k_mono_path: Path,
         num_speakers: Optional[int] = None,
         min_speakers: Optional[int] = 2,
         max_speakers: Optional[int] = 6,
         progress_cb: Optional[Callable[[int, str], None]] = None,
-    ) -> list[RawDiarizationSegment]:
-        """Run diarization on a 16 kHz mono WAV file and return sorted speaker turns."""
+    ) -> Any:
         pipeline = self._load_pipeline()
 
         kwargs: dict[str, Any] = {}
@@ -163,28 +178,51 @@ class DiarizationEngine:
 
         try:
             try:
-                output = pipeline(audio_input, hook=diarization_hook, **kwargs)
+                return pipeline(audio_input, hook=diarization_hook, **kwargs)
             except TypeError:
-                output = pipeline(audio_input, **kwargs)
+                return pipeline(audio_input, **kwargs)
         finally:
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
 
+    def diarize(
+        self,
+        wav_16k_mono_path: Path,
+        num_speakers: Optional[int] = None,
+        min_speakers: Optional[int] = 2,
+        max_speakers: Optional[int] = 6,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+    ) -> list[RawDiarizationSegment]:
+        """Run diarization on a 16 kHz mono WAV file and return sorted speaker turns."""
+        output = self._run_pipeline(
+            wav_16k_mono_path,
+            num_speakers=num_speakers,
+            min_speakers=min_speakers,
+            max_speakers=max_speakers,
+            progress_cb=progress_cb,
+        )
         # Support both pyannote 4.x DiarizeOutput (`.speaker_diarization`) and 3.x Annotation.
         annotation = getattr(output, "speaker_diarization", output)
+        return self._extract_segments(annotation)
 
-        segments: list[RawDiarizationSegment] = []
-        for turn, _, speaker_label in annotation.itertracks(yield_label=True):
-            start = float(turn.start)
-            end = float(turn.end)
-            if end > start:
-                segments.append(
-                    RawDiarizationSegment(
-                        start_sec=start,
-                        end_sec=end,
-                        speaker_label=str(speaker_label),
-                    )
-                )
-
-        segments.sort(key=lambda s: (s.start_sec, s.end_sec, s.speaker_label))
-        return segments
+    def diarize_dual(
+        self,
+        wav_16k_mono_path: Path,
+        num_speakers: Optional[int] = None,
+        min_speakers: Optional[int] = 2,
+        max_speakers: Optional[int] = 6,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+    ) -> tuple[list[RawDiarizationSegment], list[RawDiarizationSegment]]:
+        """Return both overlapping (`speaker_diarization`) and single-speaker (`exclusive_speaker_diarization`) turns."""
+        output = self._run_pipeline(
+            wav_16k_mono_path,
+            num_speakers=num_speakers,
+            min_speakers=min_speakers,
+            max_speakers=max_speakers,
+            progress_cb=progress_cb,
+        )
+        overlapping_ann = getattr(output, "speaker_diarization", output)
+        exclusive_ann = getattr(output, "exclusive_speaker_diarization", None)
+        overlapping = self._extract_segments(overlapping_ann)
+        exclusive = self._extract_segments(exclusive_ann) if exclusive_ann is not None else overlapping
+        return overlapping, exclusive
