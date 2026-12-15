@@ -1,19 +1,75 @@
-# VoiceStem
+<div align="center">
 
-**VoiceStem** is a production-ready web application and CLI tool that splits multi-speaker audio recordings (`.mp3`, `.wav`, `.m4a`, `.flac`, `.ogg`) into individual, **zero-drift, time-aligned speaker tracks**—one track per speaker—preserving exact original duration and silence gaps so every stem stays 100% synchronized in any audio/video editor.
+# 🎙️ VoiceStem Studio (`SyncStem`)
+
+**Zero-Drift, Sample-Locked Multi-Speaker Audio Stem Splitter**
+
+Split podcasts, interviews, meetings, and roundtable recordings into **individual, millisecond-synchronized speaker tracks**—preserving exact original duration and pure silence gaps for effortless drop-in editing in any DAW or NLE.
+
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Async%20Pipeline-009688?style=flat-square&logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?style=flat-square&logo=react&logoColor=black)
+![pyannote](https://img.shields.io/badge/pyannote.audio-Community--1-FFD21E?style=flat-square&logo=huggingface&logoColor=black)
+![WaveSurfer](https://img.shields.io/badge/WaveSurfer.js-Multi--Track%20Sync-6366F1?style=flat-square)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-192%20kbps%20MP3-007808?style=flat-square&logo=ffmpeg&logoColor=white)
+
+</div>
 
 ---
 
-## Key Capabilities
+## ✨ Why VoiceStem?
 
-- **Zero-Drift Sample-Locked Splitting**: Decodes the source audio at its native sample rate and channel count into a `float32` NumPy array, allocates pure-silence `np.zeros_like(original_audio)` buffers per speaker, copies speech slices into their exact sample indices, and applies **15 ms cosine fade-in / fade-out** edges to prevent clicks or pops.
-- **Boundary-Safe Post-Processing**: Merges intra-speaker pauses shorter than `merge_gap_ms` (default `250 ms`), adds a `30 ms` safety padding buffer around speech boundaries (clamped to `[0, duration]`), retains overlapping speech on each active speaker's track, and flags overlap timestamps in JSON metadata.
-- **Synchronized Multi-Track Studio UI**: React 18 + TypeScript + Tailwind CSS + `wavesurfer.js` studio featuring master Play/Pause + timeline scrubber, original mix track, per-speaker waveforms, inline speaker renaming (updates downloaded MP3 & ZIP filenames), Mute/Solo controls, speaking-time stats, and one-click `.ZIP` export.
-- **Standalone CLI**: Run `python cli_split.py input.mp3 --speakers 3` directly from the terminal using the exact same splitting engine.
+Suppose you record a **15:00.000** conversation with 3 speakers:
+
+```text
+Input Mix (15:00.000)   ──▶  [Host + Guest A + Guest B + crosstalk + pauses]
+                                     │
+                 ┌───────────────────┼───────────────────┐
+                 ▼                   ▼                   ▼
+speaker_1.mp3 (15:00.000)   speaker_2.mp3 (15:00.000)   speaker_3.mp3 (15:00.000)
+[Host only + pure silence]  [Guest A + pure silence]    [Guest B + pure silence]
+```
+
+Every stem shares the **exact same total sample count and millisecond duration** as the original file. Drag all tracks onto parallel timeline lanes in **Premiere Pro, DaVinci Resolve, Final Cut, Logic Pro, or Audacity** and everything stays 100% locked in sync—zero drift, zero clipped words, zero clicks.
 
 ---
 
-## Project Structure
+## 🎛️ Studio Capabilities
+
+| Layer | Feature |
+| :--- | :--- |
+| **Upload & Presets** | Drag-and-drop `.mp3`, `.wav`, `.m4a`, `.flac`, `.ogg` with instant **client-side duration detection & audio preview**, quick session presets (*Podcast Duo*, *Roundtable (3)*, *Panel*, *Rapid Banter*), Auto vs. Exact (2–6) speaker control, and a visual **Merge Short Pauses** (`0–1000 ms`) slider. |
+| **Live Progress** | Real-time 4-stage pipeline tracker (*Decoding → AI Speaker Detection → Generating Time-Aligned Tracks → Exporting MP3s*) with animated spectral equalizer and elapsed timer. |
+| **Multi-Track DAW Studio** | Synchronized `wavesurfer.js` waveforms, interactive **Conversation Minimap** with overlap markers, **Live Speaking Indicator** pulse per track, **Mute / Solo / Volume slider**, **Next Turn** jump button, `0.75x–2x` playback speed, talk-time distribution bar, inline speaker renaming (updates exported filenames!), filterable timestamp log, and one-click `.ZIP` bundle download. |
+| **Standalone CLI** | Split recordings headlessly via `python cli_split.py input.mp3 --speakers 3` using the exact same splitting engine. |
+
+### Studio Keyboard Shortcuts
+- **`Space`** — Master Play / Pause across all tracks
+- **`←` / `→`** — Rewind / Forward `5s` in sync
+
+---
+
+## 🧠 Zero-Drift Splitting Pipeline
+
+```mermaid
+flowchart LR
+    A["Input Audio<br/>(MP3 / WAV / M4A / FLAC)"] --> B["Step A: Native Decode<br/>float32 (N × C) @ native SR"]
+    A --> C["Step B: 16 kHz Mono WAV<br/>Strictly for Diarization"]
+    C --> D["Step C: pyannote/speaker-diarization-community-1<br/>Auto CUDA / MPS / CPU"]
+    D --> E["Step D: Post-Process<br/>Merge < merge_gap_ms + 30ms pad + overlap flags"]
+    B --> F["Steps E & F: Sample-Locked Synthesis<br/>np.zeros_like + 15ms cosine fade-in/out"]
+    E --> F
+    F --> G["Step G: 192 kbps MP3 Export<br/>libmp3lame + ffprobe duration verification"]
+```
+
+1. **Native Preservation**: Audio is decoded into `float32` NumPy arrays at its original sample rate and channel count (`N × C`).
+2. **Boundary Protection**: Intra-speaker pauses shorter than `merge_gap_ms` (default `250 ms`) are bridged, and `30 ms` safety padding protects quiet consonants and brief `2–3 s` interjections.
+3. **De-Click Smoothing**: Every voiced slice receives a `15 ms` raised-cosine (`0.5 * (1 - cos(πt))`) fade-in and fade-out at speech boundaries.
+4. **Crosstalk Retention**: Overlapping speech is preserved cleanly on every active speaker's stem and recorded in `diarization_timestamps.json`.
+
+---
+
+## 📁 Project Layout
 
 ```text
 .
@@ -24,21 +80,18 @@
 │   ├── cli_split.py                # Standalone CLI stem splitter
 │   ├── requirements.txt
 │   ├── app/
-│   │   ├── __init__.py
-│   │   ├── config.py               # .env loading & CUDA/MPS/CPU device selection
-│   │   ├── models.py               # Pydantic schemas for jobs, segments, overlaps
+│   │   ├── config.py               # .env configuration & CUDA/MPS/CPU auto-detection
+│   │   ├── models.py               # Pydantic schemas (jobs, segments, overlaps)
 │   │   ├── diarization.py          # pyannote/speaker-diarization-community-1 wrapper
-│   │   ├── audio_processor.py      # Zero-drift decoding, slicing, fades, MP3 export
-│   │   ├── job_manager.py          # Async background worker, renaming & ZIP packaging
-│   │   └── main.py                 # FastAPI app & REST endpoints
+│   │   ├── audio_processor.py      # Zero-drift decoding, slicing, cosine fades, MP3 verify
+│   │   ├── job_manager.py          # Async worker, speaker renaming, ZIP packaging
+│   │   └── main.py                 # FastAPI server & REST endpoints
 │   └── tests/
 │       ├── test_audio_processor.py
 │       └── test_api.py
 └── frontend/
     ├── index.html
     ├── package.json
-    ├── tailwind.config.js
-    ├── tsconfig.json
     ├── vite.config.ts              # Proxies /api -> http://127.0.0.1:8000
     └── src/
         ├── App.tsx
@@ -54,18 +107,17 @@
 
 ---
 
-## Prerequisites & Setup
+## 🚀 Quickstart
 
 ### 1. Install FFmpeg
 
-FFmpeg (`ffmpeg` and `ffprobe`) is required for decoding `.mp3`/`.m4a` files and exporting 192 kbps `.mp3` speaker stems.
+FFmpeg (`ffmpeg` + `ffprobe`) handles audio decoding and 192 kbps `libmp3lame` MP3 encoding.
 
-- **Windows (winget)**:
+- **Windows (`winget`)**:
   ```powershell
-  winget install Gyan.FFmpeg
+  winget install -e --id Gyan.FFmpeg
   ```
-  *(Restart your terminal after installation so `ffmpeg` and `ffprobe` are on `PATH`.)*
-- **macOS (Homebrew)**:
+- **macOS (`Homebrew`)**:
   ```bash
   brew install ffmpeg
   ```
@@ -74,32 +126,17 @@ FFmpeg (`ffmpeg` and `ffprobe`) is required for decoding `.mp3`/`.m4a` files and
   sudo apt update && sudo apt install -y ffmpeg
   ```
 
-Verify FFmpeg is available:
-```bash
-ffmpeg -version
-```
-
 ### 2. Configure Your Hugging Face Token
 
-VoiceStem uses [`pyannote/speaker-diarization-community-1`](https://huggingface.co/pyannote/speaker-diarization-community-1).
-
-1. Create a Hugging Face access token (Read permission) at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
-2. Visit [huggingface.co/pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) and accept the model license conditions.
-3. Copy `.env.example` to `.env` in the repository root (or `backend/.env`) and add your token:
-   ```bash
-   cp .env.example .env
-   ```
-   Edit `.env`:
+1. Create a **Read** token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
+2. Accept the model conditions at [huggingface.co/pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
+3. Copy `.env.example` to `.env` and add your token:
    ```env
    HF_TOKEN=hf_your_actual_token_here
    VOICESTEM_DEVICE=auto
    ```
 
----
-
-## Running Locally
-
-### Backend (FastAPI + Uvicorn)
+### 3. Start the Backend (`FastAPI`)
 
 ```bash
 cd backend
@@ -110,66 +147,66 @@ Activate the virtual environment:
 - **Windows (PowerShell)**: `.\.venv\Scripts\Activate.ps1`
 - **macOS / Linux**: `source .venv/bin/activate`
 
-Install Python dependencies and start the server:
+Install dependencies and run Uvicorn:
 ```bash
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-> **GPU Acceleration**: If PyTorch detects CUDA (`nvidia`) or Apple Silicon (`mps`), VoiceStem uses it automatically; otherwise it falls back to `cpu`.
+### 4. Start the Frontend (`React + Vite`)
 
-### Frontend (React + Vite)
-
-In a second terminal:
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) in your browser. Vite proxies `/api/*` requests directly to `http://127.0.0.1:8000`.
+Open **[http://localhost:5173](http://localhost:5173)** in your browser.
 
 ---
 
-## Standalone CLI Usage
+## 🖥️ Standalone CLI
 
-Split any recording directly from the terminal without starting the web server:
+Split any recording directly from the terminal:
 
 ```bash
 cd backend
 python cli_split.py path/to/conversation.mp3 --speakers 3
 ```
 
-Optional flags:
-- `--speakers N`: Lock exact number of speakers.
-- `--min-speakers 2 --max-speakers 6`: Bounds for auto-detection.
-- `--merge-gap-ms 250`: Merge intra-speaker pauses shorter than 250 ms.
-- `--padding-ms 30`: Safety buffer added around speech boundaries.
-- `--fade-ms 15`: Cosine fade-in / fade-out length at slice edges.
-- `--output-dir ./my_stems`: Custom output directory.
-- `--device auto|cuda|mps|cpu`: Override compute device.
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--speakers N` | `None` | Lock diarization to an exact number of speakers |
+| `--min-speakers` / `--max-speakers` | `2` / `6` | Speaker range when auto-detecting |
+| `--merge-gap-ms` | `250` | Bridge intra-speaker pauses shorter than threshold |
+| `--padding-ms` | `30` | Safety buffer added around speech boundaries |
+| `--fade-ms` | `15` | Raised-cosine fade-in / fade-out length |
+| `--output-dir` | `./output_<stem>` | Destination folder for stems and JSON |
+| `--device` | `auto` | Force `auto`, `cuda`, `mps`, or `cpu` |
 
 ---
 
-## API Reference
+## 🔌 REST API Reference
 
-- `GET /api/health` — Returns backend status, detected PyTorch device, and `HF_TOKEN` readiness.
-- `POST /api/upload` — Accepts multipart form (`file`, optional `num_speakers`, `min_speakers`, `max_speakers`, `merge_gap_ms`); returns `job_id` immediately.
-- `GET /api/jobs/{job_id}` — Returns job status (`queued`, `diarizing`, `splitting`, `exporting`, `completed`, `failed`), progress %, speaker metadata, timestamp segments, overlaps, and download URLs.
-- `PATCH /api/jobs/{job_id}/speakers` — Updates speaker display names (`{"names": {"speaker_1": "Host"}}`) and updates exported filenames.
-- `GET /api/jobs/{job_id}/download/{speaker_id}` — Downloads an individual 192 kbps MP3 speaker stem.
-- `GET /api/jobs/{job_id}/download-all` — Downloads a `.zip` archive containing all separated MP3s and `diarization_timestamps.json`.
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Check backend readiness, PyTorch device, and `HF_TOKEN` status |
+| `POST` | `/api/upload` | Upload audio + options (`num_speakers`, `min_speakers`, `max_speakers`, `merge_gap_ms`) |
+| `GET` | `/api/jobs/{job_id}` | Poll stage, progress %, speaker stats, timestamp segments, overlaps, and URLs |
+| `PATCH` | `/api/jobs/{job_id}/speakers` | Rename speakers (`{"names": {"speaker_1": "Host"}}`) and update download filenames |
+| `GET` | `/api/jobs/{job_id}/download/{speaker_id}` | Download individual 192 kbps MP3 speaker stem |
+| `GET` | `/api/jobs/{job_id}/download-all` | Download `.zip` containing all custom-named MP3s + `diarization_timestamps.json` |
 
 ---
 
-## Running Tests
+## 🧪 Verification
 
 ```bash
+# Backend unit & API tests
 cd backend
-python -m pytest -v tests
-```
+.\.venv\Scripts\python.exe -m pytest -v tests
 
-```bash
+# Frontend type-check & production build
 cd frontend
 npm run build
 ```

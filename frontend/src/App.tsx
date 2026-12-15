@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, AudioWaveform, Cpu } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Cpu } from 'lucide-react';
 import { fetchHealth, fetchJob, uploadAudioJob } from './api';
 import { ProcessingStatusView } from './components/ProcessingStatusView';
 import { StudioView } from './components/StudioView';
@@ -75,33 +75,68 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-studio-bg text-slate-100">
-      {/* Subtle Studio Background Gradient */}
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.12),_transparent_55%)]" />
+    <div className="relative min-h-screen overflow-x-hidden bg-studio-bg text-slate-100">
+      {/* Ambient Studio Lighting */}
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.16),_transparent_55%)]" />
+      <div className="pointer-events-none fixed -left-40 top-1/3 h-96 w-96 rounded-full bg-violet-600/10 blur-[120px]" />
+      <div className="pointer-events-none fixed -right-40 bottom-1/4 h-96 w-96 rounded-full bg-emerald-500/10 blur-[120px]" />
 
-      <div className="relative mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        {/* Header */}
-        <header className="mb-8 flex flex-col items-start justify-between gap-4 border-b border-studio-border/80 pb-6 sm:flex-row sm:items-center">
+      <div className="relative mx-auto max-w-6xl px-4 py-7 sm:px-6 lg:px-8">
+        {/* Studio Header */}
+        <header className="mb-8 flex flex-col items-start justify-between gap-4 border-b border-studio-border/80 pb-5 sm:flex-row sm:items-center">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-600/30">
-              <AudioWaveform className="h-6 w-6" />
+            {/* Animated Equalizer Brand Emblem */}
+            <div className="flex h-11 w-11 items-end justify-center gap-1 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-600 to-indigo-700 p-2.5 shadow-lg shadow-indigo-600/30">
+              <span
+                className="animate-eq-bar w-1 rounded-full bg-white"
+                style={{ height: '65%', animationDelay: '0s' }}
+              />
+              <span
+                className="animate-eq-bar w-1 rounded-full bg-white"
+                style={{ height: '100%', animationDelay: '0.2s' }}
+              />
+              <span
+                className="animate-eq-bar w-1 rounded-full bg-white"
+                style={{ height: '50%', animationDelay: '0.4s' }}
+              />
+              <span
+                className="animate-eq-bar w-1 rounded-full bg-white"
+                style={{ height: '85%', animationDelay: '0.15s' }}
+              />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-                VoiceStem
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
+                  VoiceStem
+                </h1>
+                <span className="rounded-md border border-indigo-500/30 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+                  Studio
+                </span>
+              </div>
               <p className="text-xs text-slate-400 sm:text-sm">
                 Zero-drift multi-speaker audio stem splitter • sample-locked timeline sync
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {health && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-panel px-3 py-1 font-mono text-xs text-slate-300">
-                <Cpu className="h-3.5 w-3.5 text-emerald-400" />
-                <span>PyTorch: {health.device.toUpperCase()}</span>
-              </span>
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-panel/90 px-3 py-1 font-mono text-xs text-slate-300">
+                  <Cpu className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>PyTorch: {health.device.toUpperCase()}</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs ${
+                    health.hf_token_configured
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{health.hf_token_configured ? 'HF Model Ready' : 'HF Token Missing'}</span>
+                </span>
+              </>
             )}
           </div>
         </header>

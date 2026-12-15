@@ -5,12 +5,18 @@
 @layer base {
   body {
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #090b10;
+    background-color: #07090f;
     color: #f1f5f9;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: 'Space Grotesk', 'Inter', system-ui, sans-serif;
   }
 }
 
-/* Custom sleek range slider for studio controls */
+/* Custom sleek range sliders for studio controls */
 input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -21,7 +27,7 @@ input[type='range'].studio-slider {
 input[type='range'].studio-slider::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 9999px;
-  background: #252c40;
+  background: linear-gradient(90deg, #252c40, #313b56);
 }
 
 input[type='range'].studio-slider::-webkit-slider-thumb {
@@ -30,12 +36,79 @@ input[type='range'].studio-slider::-webkit-slider-thumb {
   width: 16px;
   height: 16px;
   border-radius: 9999px;
-  background: #6366f1;
-  border: 2px solid #e0e7ff;
+  background: #818cf8;
+  border: 2px solid #eef2ff;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.65);
   margin-top: -5px;
-  transition: transform 0.12s ease;
+  transition: transform 0.14s ease, background-color 0.14s ease;
 }
 
 input[type='range'].studio-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
+  transform: scale(1.16);
+  background: #a5b4fc;
+}
+
+input[type='range'].mini-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].mini-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: #252c40;
+}
+
+input[type='range'].mini-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #cbd5e1;
+  border: 1.5px solid #0f172a;
+  margin-top: -3.5px;
+  transition: transform 0.12s ease;
+}
+
+input[type='range'].mini-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+
+@keyframes eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.28);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-eq-bar {
+  transform-origin: bottom;
+  animation: eq-bounce 1.15s ease-in-out infinite;
+}
+
+/* Subtle studio scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b0e17;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #252c40;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3b4664;
 }

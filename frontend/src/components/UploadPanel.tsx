@@ -1,7 +1,21 @@
-import React, { useRef, useState } from 'react';
-import { AudioLines, FileAudio, Sliders, Sparkles, UploadCloud, Users, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AudioLines,
+  FileAudio,
+  Layers,
+  Mic2,
+  Pause,
+  Play,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  UploadCloud,
+  Users,
+  Wand2,
+  X,
+} from 'lucide-react';
 import type { UploadOptions } from '../types';
-import { formatFileSize } from '../utils';
+import { formatClockTime, formatFileSize } from '../utils';
 
 interface UploadPanelProps {
   onSubmit: (options: UploadOptions) => Promise<void>;
@@ -11,25 +25,103 @@ interface UploadPanelProps {
 
 const ACCEPTED_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.flac', '.ogg'];
 
+interface PresetOption {
+  id: string;
+  label: string;
+  desc: string;
+  speakerMode: 'auto' | 'exact';
+  exactSpeakers: number;
+  minSpeakers: number;
+  maxSpeakers: number;
+  mergeGapMs: number;
+}
+
+const PRESETS: PresetOption[] = [
+  {
+    id: 'podcast-duo',
+    label: 'Podcast Duo',
+    desc: '2 speakers • 250ms merge',
+    speakerMode: 'exact',
+    exactSpeakers: 2,
+    minSpeakers: 2,
+    maxSpeakers: 6,
+    mergeGapMs: 250,
+  },
+  {
+    id: 'roundtable',
+    label: 'Roundtable (3)',
+    desc: '3 speakers • 250ms merge',
+    speakerMode: 'exact',
+    exactSpeakers: 3,
+    minSpeakers: 2,
+    maxSpeakers: 6,
+    mergeGapMs: 250,
+  },
+  {
+    id: 'auto-panel',
+    label: 'Panel / Meeting',
+    desc: 'Auto 2–6 • 300ms merge',
+    speakerMode: 'auto',
+    exactSpeakers: 3,
+    minSpeakers: 2,
+    maxSpeakers: 6,
+    mergeGapMs: 300,
+  },
+  {
+    id: 'rapid-banter',
+    label: 'Rapid Banter',
+    desc: 'Auto 2–6 • 100ms tight cuts',
+    speakerMode: 'auto',
+    exactSpeakers: 3,
+    minSpeakers: 2,
+    maxSpeakers: 6,
+    mergeGapMs: 100,
+  },
+];
+
 export const UploadPanel: React.FC<UploadPanelProps> = ({
   onSubmit,
   isSubmitting,
   errorMessage,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewDuration, setPreviewDuration] = useState<number | null>(null);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+
   const [isDragging, setIsDragging] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const [activePreset, setActivePreset] = useState<string>('auto-panel');
   const [speakerMode, setSpeakerMode] = useState<'auto' | 'exact'>('auto');
   const [exactSpeakers, setExactSpeakers] = useState<number>(3);
   const [minSpeakers, setMinSpeakers] = useState<number>(2);
   const [maxSpeakers, setMaxSpeakers] = useState<number>(6);
   const [mergeGapMs, setMergeGapMs] = useState<number>(250);
 
+  useEffect(() => {
+    if (!selectedFile) {
+      setPreviewUrl(null);
+      setPreviewDuration(null);
+      setIsPreviewPlaying(false);
+      return;
+    }
+    const url = URL.createObjectURL(selectedFile);
+    setPreviewUrl(url);
+    setPreviewDuration(null);
+    setIsPreviewPlaying(false);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [selectedFile]);
+
   const validateAndSelectFile = (file: File | undefined) => {
     if (!file) return;
-    const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+    const dotIdx = file.name.lastIndexOf('.');
+    const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : '';
     if (!ACCEPTED_EXTENSIONS.includes(ext)) {
       setLocalError(
         `Unsupported format "${ext || 'unknown'}". Please select an MP3, WAV, M4A, FLAC, or OGG file.`,
@@ -43,8 +135,29 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    validateAndSelectFile(file);
+    validateAndSelectFile(e.dataTransfer.files?.[0]);
+  };
+
+  const applyPreset = (preset: PresetOption) => {
+    setActivePreset(preset.id);
+    setSpeakerMode(preset.speakerMode);
+    setExactSpeakers(preset.exactSpeakers);
+    setMinSpeakers(preset.minSpeakers);
+    setMaxSpeakers(preset.maxSpeakers);
+    setMergeGapMs(preset.mergeGapMs);
+  };
+
+  const togglePreviewPlay = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const audio = previewAudioRef.current;
+    if (!audio) return;
+    if (isPreviewPlaying) {
+      audio.pause();
+      setIsPreviewPlaying(false);
+    } else {
+      void audio.play();
+      setIsPreviewPlaying(true);
+    }
   };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
@@ -52,6 +165,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     if (!selectedFile) {
       setLocalError('Please choose an audio recording first.');
       return;
+    }
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      setIsPreviewPlaying(false);
     }
     setLocalError(null);
     await onSubmit({
@@ -65,10 +182,37 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   };
 
   const activeError = localError || errorMessage;
+  const fileExt = selectedFile
+    ? selectedFile.name.slice(selectedFile.name.lastIndexOf('.') + 1).toUpperCase()
+    : '';
 
   return (
-    <form onSubmit={handleFormSubmit} className="mx-auto max-w-3xl space-y-6">
-      <div className="rounded-2xl border border-studio-border bg-studio-panel/90 p-6 shadow-2xl shadow-black/40 sm:p-8">
+    <div className="mx-auto max-w-4xl space-y-6">
+      {/* Creative Hero Intro */}
+      <div className="text-center">
+        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-1 text-xs font-medium text-indigo-300">
+          <Wand2 className="h-3.5 w-3.5" />
+          <span>Sample-Accurate AI Speaker Isolation</span>
+        </div>
+        <h2 className="font-display text-2xl font-bold tracking-tight text-white sm:text-4xl">
+          Split any conversation into{' '}
+          <span className="bg-gradient-to-r from-indigo-400 via-violet-400 to-emerald-400 bg-clip-text text-transparent">
+            zero-drift speaker stems
+          </span>
+        </h2>
+        <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-400">
+          Every exported track preserves the exact millisecond length and natural silence of your
+          original recording—ready to drop straight into Premiere, Resolve, Logic, or Audacity.
+        </p>
+      </div>
+
+      <form
+        onSubmit={handleFormSubmit}
+        className="relative overflow-hidden rounded-2xl border border-studio-border bg-studio-panel/90 p-6 shadow-2xl shadow-black/50 backdrop-blur-sm sm:p-8"
+      >
+        {/* Subtle decorative corner glow */}
+        <div className="pointer-events-none absolute -right-24 -top-24 h-56 w-56 rounded-full bg-indigo-500/10 blur-3xl" />
+
         {/* Dropzone */}
         <div
           onDragOver={(e) => {
@@ -88,10 +232,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           }}
           className={`group relative flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition-all ${
             isDragging
-              ? 'border-indigo-400 bg-indigo-500/10'
+              ? 'scale-[1.01] border-indigo-400 bg-indigo-500/10 shadow-lg shadow-indigo-500/10'
               : selectedFile
                 ? 'border-emerald-500/50 bg-emerald-500/5 hover:border-emerald-400/70'
-                : 'border-studio-border bg-studio-surface/50 hover:border-indigo-500/60 hover:bg-studio-surface'
+                : 'border-studio-border bg-studio-surface/40 hover:border-indigo-500/60 hover:bg-studio-surface/70'
           }`}
         >
           <input
@@ -102,15 +246,51 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             onChange={(e) => validateAndSelectFile(e.target.files?.[0])}
           />
 
+          {previewUrl && (
+            <audio
+              ref={previewAudioRef}
+              src={previewUrl}
+              onLoadedMetadata={(e) => setPreviewDuration(e.currentTarget.duration)}
+              onEnded={() => setIsPreviewPlaying(false)}
+              className="hidden"
+            />
+          )}
+
           {selectedFile ? (
-            <div className="flex w-full max-w-md items-center justify-between gap-4 rounded-xl border border-emerald-500/30 bg-studio-bg/80 px-4 py-3 text-left">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
-                  <FileAudio className="h-6 w-6" />
-                </div>
+            <div className="flex w-full max-w-lg items-center justify-between gap-4 rounded-xl border border-emerald-500/30 bg-studio-bg/90 px-4 py-3.5 text-left shadow-lg">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={togglePreviewPlay}
+                  title={isPreviewPlaying ? 'Pause preview' : 'Preview uploaded audio'}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25"
+                >
+                  {isPreviewPlaying ? (
+                    <Pause className="h-5 w-5" />
+                  ) : (
+                    <Play className="h-5 w-5 translate-x-0.5" />
+                  )}
+                </button>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-slate-100">{selectedFile.name}</p>
-                  <p className="text-xs text-slate-400">{formatFileSize(selectedFile.size)}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-sm font-semibold text-slate-100">
+                      {selectedFile.name}
+                    </p>
+                    <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                      {fileExt}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 flex items-center gap-2 font-mono text-xs text-slate-400">
+                    <span>{formatFileSize(selectedFile.size)}</span>
+                    {previewDuration !== null && (
+                      <>
+                        <span>•</span>
+                        <span className="text-emerald-300">
+                          {formatClockTime(previewDuration, true)}
+                        </span>
+                      </>
+                    )}
+                  </p>
                 </div>
               </div>
               <button
@@ -128,35 +308,75 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             </div>
           ) : (
             <>
-              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30 transition group-hover:scale-105">
-                <UploadCloud className="h-7 w-7" />
+              <div className="mb-4 flex items-center gap-3">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/20 to-violet-500/20 text-indigo-400 ring-1 ring-indigo-500/30 transition group-hover:scale-105">
+                  <UploadCloud className="h-7 w-7" />
+                </div>
               </div>
-              <p className="text-base font-medium text-slate-100">
-                Drop your multi-speaker recording here, or{' '}
+              <p className="text-base font-semibold text-slate-100">
+                Drop your multi-speaker audio here, or{' '}
                 <span className="text-indigo-400 underline decoration-indigo-400/50 underline-offset-4">
                   browse files
                 </span>
               </p>
               <p className="mt-1.5 text-xs text-slate-400">
-                Supports MP3, WAV, M4A, FLAC, and OGG — preserves exact millisecond duration
+                MP3, WAV, M4A, FLAC, OGG • Native sample rate &amp; stereo channels preserved
               </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {['MP3', 'WAV', 'M4A', 'FLAC'].map((fmt) => (
+                  <span
+                    key={fmt}
+                    className="inline-flex items-center gap-1 rounded-md border border-studio-border bg-studio-bg/70 px-2 py-0.5 font-mono text-[10px] text-slate-400"
+                  >
+                    <FileAudio className="h-3 w-3 text-indigo-400/80" />
+                    {fmt}
+                  </span>
+                ))}
+              </div>
             </>
           )}
         </div>
 
+        {/* Quick Studio Presets */}
+        <div className="mt-6">
+          <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Session Presets
+          </p>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyPreset(preset)}
+                className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                  activePreset === preset.id
+                    ? 'border-indigo-400/70 bg-indigo-500/15 shadow-sm shadow-indigo-500/10'
+                    : 'border-studio-border bg-studio-surface/50 hover:border-slate-600 hover:bg-studio-surface'
+                }`}
+              >
+                <p className="text-xs font-semibold text-slate-100">{preset.label}</p>
+                <p className="mt-0.5 text-[11px] text-slate-400">{preset.desc}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Controls Grid */}
-        <div className="mt-7 grid gap-6 sm:grid-cols-2">
+        <div className="mt-5 grid gap-5 sm:grid-cols-2">
           {/* Speaker Count Selector */}
           <div className="rounded-xl border border-studio-border bg-studio-surface/60 p-4">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
                 <Users className="h-4 w-4 text-indigo-400" />
-                <span>Speaker Count</span>
+                <span>Speaker Detection</span>
               </div>
               <div className="inline-flex rounded-lg border border-studio-border bg-studio-bg p-0.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => setSpeakerMode('auto')}
+                  onClick={() => {
+                    setSpeakerMode('auto');
+                    setActivePreset('custom');
+                  }}
                   className={`rounded-md px-2.5 py-1 font-medium transition ${
                     speakerMode === 'auto'
                       ? 'bg-indigo-600 text-white shadow-sm'
@@ -167,7 +387,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSpeakerMode('exact')}
+                  onClick={() => {
+                    setSpeakerMode('exact');
+                    setActivePreset('custom');
+                  }}
                   className={`rounded-md px-2.5 py-1 font-medium transition ${
                     speakerMode === 'exact'
                       ? 'bg-indigo-600 text-white shadow-sm'
@@ -182,17 +405,20 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             {speakerMode === 'exact' ? (
               <div>
                 <p className="mb-2.5 text-xs text-slate-400">
-                  Lock diarization to an exact number of speakers:
+                  Lock AI clustering to an exact speaker count:
                 </p>
                 <div className="grid grid-cols-5 gap-2">
                   {[2, 3, 4, 5, 6].map((count) => (
                     <button
                       key={count}
                       type="button"
-                      onClick={() => setExactSpeakers(count)}
+                      onClick={() => {
+                        setExactSpeakers(count);
+                        setActivePreset('custom');
+                      }}
                       className={`rounded-lg border py-2 text-sm font-semibold transition ${
                         exactSpeakers === count
-                          ? 'border-indigo-400 bg-indigo-500/20 text-indigo-200'
+                          ? 'border-indigo-400 bg-indigo-500/20 text-indigo-200 shadow-sm'
                           : 'border-studio-border bg-studio-bg/70 text-slate-400 hover:border-slate-600 hover:text-slate-200'
                       }`}
                     >
@@ -204,10 +430,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-slate-400">
-                  Automatically estimate speakers within range:
+                  Estimate speakers dynamically within range:
                 </p>
                 <div className="flex items-center gap-3">
-                  <label className="flex flex-1 items-center justify-between rounded-lg border border-studio-border bg-studio-bg/70 px-3 py-1.5 text-xs">
+                  <label className="flex flex-1 items-center justify-between rounded-lg border border-studio-border bg-studio-bg/70 px-3 py-2 text-xs">
                     <span className="text-slate-400">Min</span>
                     <select
                       value={minSpeakers}
@@ -215,6 +441,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                         const val = Number(e.target.value);
                         setMinSpeakers(val);
                         if (val > maxSpeakers) setMaxSpeakers(val);
+                        setActivePreset('custom');
                       }}
                       className="bg-transparent font-semibold text-slate-100 focus:outline-none"
                     >
@@ -225,7 +452,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                       ))}
                     </select>
                   </label>
-                  <label className="flex flex-1 items-center justify-between rounded-lg border border-studio-border bg-studio-bg/70 px-3 py-1.5 text-xs">
+                  <label className="flex flex-1 items-center justify-between rounded-lg border border-studio-border bg-studio-bg/70 px-3 py-2 text-xs">
                     <span className="text-slate-400">Max</span>
                     <select
                       value={maxSpeakers}
@@ -233,6 +460,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                         const val = Number(e.target.value);
                         setMaxSpeakers(val);
                         if (val < minSpeakers) setMinSpeakers(val);
+                        setActivePreset('custom');
                       }}
                       className="bg-transparent font-semibold text-slate-100 focus:outline-none"
                     >
@@ -260,7 +488,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               </span>
             </div>
             <p className="mb-3 text-xs text-slate-400">
-              Bridges natural micro-pauses within a speaker&apos;s turn to prevent choppy cuts.
+              Bridges natural breaths within a speaker&apos;s turn to eliminate choppy cuts.
             </p>
             <input
               type="range"
@@ -268,13 +496,16 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               max={1000}
               step={50}
               value={mergeGapMs}
-              onChange={(e) => setMergeGapMs(Number(e.target.value))}
+              onChange={(e) => {
+                setMergeGapMs(Number(e.target.value));
+                setActivePreset('custom');
+              }}
               className="studio-slider w-full"
             />
-            <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-500">
-              <span>0 ms (Strict)</span>
-              <span>250 ms (Default)</span>
-              <span>1000 ms</span>
+            <div className="mt-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-studio-border/80 bg-studio-bg/70 px-3 py-1.5 font-mono text-[10px] text-slate-400">
+              <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-indigo-300">Speech</span>
+              <span className="text-slate-500">── {mergeGapMs}ms bridged ──</span>
+              <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-indigo-300">Speech</span>
             </div>
           </div>
         </div>
@@ -288,18 +519,53 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         <div className="mt-6 flex flex-col items-center justify-between gap-4 border-t border-studio-border pt-6 sm:flex-row">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <AudioLines className="h-4 w-4 text-emerald-400" />
-            <span>30ms speech padding &amp; 15ms cosine de-click fades enabled</span>
+            <span>30ms boundary padding • 15ms cosine fades • 192 kbps MP3</span>
           </div>
           <button
             type="submit"
             disabled={!selectedFile || isSubmitting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
             <Sparkles className="h-4 w-4" />
-            <span>{isSubmitting ? 'Uploading...' : 'Split Into Speaker Stems'}</span>
+            <span>{isSubmitting ? 'Uploading Audio...' : 'Split Into Speaker Stems'}</span>
           </button>
         </div>
+      </form>
+
+      {/* Studio Capability Highlights */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-studio-border/70 bg-studio-panel/60 p-4">
+          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-emerald-300">
+            <ShieldCheck className="h-4 w-4" />
+            <span>Zero-Drift Timeline</span>
+          </div>
+          <p className="text-xs leading-relaxed text-slate-400">
+            Every stem allocates an exact <code className="font-mono text-slate-300">zeros</code>{' '}
+            buffer matching your original sample count, verified via{' '}
+            <code className="font-mono text-slate-300">ffprobe</code>.
+          </p>
+        </div>
+        <div className="rounded-xl border border-studio-border/70 bg-studio-panel/60 p-4">
+          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-indigo-300">
+            <Mic2 className="h-4 w-4" />
+            <span>Click-Free Transitions</span>
+          </div>
+          <p className="text-xs leading-relaxed text-slate-400">
+            30 ms speech padding protects quiet consonants and 2s interjections, smoothed with 15 ms
+            raised-cosine edge fades.
+          </p>
+        </div>
+        <div className="rounded-xl border border-studio-border/70 bg-studio-panel/60 p-4">
+          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-amber-300">
+            <Layers className="h-4 w-4" />
+            <span>Overlap-Aware Export</span>
+          </div>
+          <p className="text-xs leading-relaxed text-slate-400">
+            Crosstalk is preserved cleanly on each active speaker&apos;s track and flagged in{' '}
+            <code className="font-mono text-slate-300">diarization_timestamps.json</code>.
+          </p>
+        </div>
       </div>
-    </form>
+    </div>
   );
 };
