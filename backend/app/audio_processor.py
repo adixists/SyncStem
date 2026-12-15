@@ -1,6 +1,7 @@
 """Core zero-drift audio decoding, segment post-processing, track splitting, and MP3 export."""
 
 from dataclasses import dataclass
+import inspect
 import json
 import logging
 from pathlib import Path
@@ -571,14 +572,24 @@ def process_audio_job(
             except Exception as exc:
                 logger.warning("Could not create browser preview MP3 for %s: %s", input_path.name, exc)
 
-        # Step C: Run diarization.
-        report(JobStatus.DIARIZING, 40, "Running AI speaker diarization (pyannote)...")
-        raw_segments = diarize_fn(
-            wav_16k,
-            params.num_speakers,
-            params.min_speakers,
-            params.max_speakers,
-        )
+        # Step C: Run diarization with granular sub-step progress when supported.
+        report(JobStatus.DIARIZING, 35, "Running AI speaker diarization (pyannote)...")
+        sig = inspect.signature(diarize_fn)
+        if "progress_cb" in sig.parameters:
+            raw_segments = diarize_fn(
+                wav_16k,
+                params.num_speakers,
+                params.min_speakers,
+                params.max_speakers,
+                progress_cb=lambda pct, msg: report(JobStatus.DIARIZING, pct, msg),
+            )
+        else:
+            raw_segments = diarize_fn(
+                wav_16k,
+                params.num_speakers,
+                params.min_speakers,
+                params.max_speakers,
+            )
         if not raw_segments:
             raise RuntimeError(
                 "No speech segments were detected in the audio recording. "

@@ -58,6 +58,7 @@ class JobManager:
         self._custom_diarize_fn = diarize_fn
         self._jobs: dict[str, JobResponse] = {}
         self._lock = threading.Lock()
+        self._pipeline_lock = threading.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._load_existing_jobs()
 
@@ -167,6 +168,7 @@ class JobManager:
                     "status": status,
                     "progress": progress,
                     "stage_message": message,
+                    "error": None,
                     "updated_at": _utc_now_iso(),
                 }
             )
@@ -174,42 +176,51 @@ class JobManager:
 
         diarize_callable = self._custom_diarize_fn or self.diarization_engine.diarize
 
-        try:
-            result = process_audio_job(
-                input_path=input_path,
-                output_dir=stems_dir,
-                params=job.params,
-                diarize_fn=diarize_callable,
-                job_id=job_id,
-                original_filename=original_name,
-                export_format="mp3",
-                bitrate=self.settings.mp3_bitrate,
-                progress_cb=on_progress,
+        if self._pipeline_lock.locked():
+            on_progress(
+                JobStatus.QUEUED,
+                2,
+                "Waiting in queue for active diarization job to finish...",
             )
 
-            current = self.get_job(job_id)
-            if not current:
-                return
+        with self._pipeline_lock:
+            try:
+                result = process_audio_job(
+                    input_path=input_path,
+                    output_dir=stems_dir,
+                    params=job.params,
+                    diarize_fn=diarize_callable,
+                    job_id=job_id,
+                    original_filename=original_name,
+                    export_format="mp3",
+                    bitrate=self.settings.mp3_bitrate,
+                    progress_cb=on_progress,
+                )
 
-            completed = current.model_copy(
-                update={
-                    "status": JobStatus.COMPLETED,
-                    "progress": 100,
-                    "stage_message": "All speaker tracks exported and duration-verified.",
-                    "updated_at": _utc_now_iso(),
-                    "audio_metadata": result.audio_metadata,
-                    "detected_speaker_count": len(result.speakers),
-                    "speakers": result.speakers,
-                    "segments": result.segments,
-                    "overlaps": result.overlaps,
-                    "original_audio_url": f"/api/jobs/{job_id}/original",
-                    "download_all_url": f"/api/jobs/{job_id}/download-all",
-                }
-            )
-            self._save_job(completed)
-        except Exception as exc:
-            logger.exception("Job %s failed", job_id)
-            self._mark_failed(job_id, str(exc))
+                current = self.get_job(job_id)
+                if not current:
+                    return
+
+                completed = current.model_copy(
+                    update={
+                        "status": JobStatus.COMPLETED,
+                        "progress": 100,
+                        "stage_message": "All speaker tracks exported and duration-verified.",
+                        "error": None,
+                        "updated_at": _utc_now_iso(),
+                        "audio_metadata": result.audio_metadata,
+                        "detected_speaker_count": len(result.speakers),
+                        "speakers": result.speakers,
+                        "segments": result.segments,
+                        "overlaps": result.overlaps,
+                        "original_audio_url": f"/api/jobs/{job_id}/original",
+                        "download_all_url": f"/api/jobs/{job_id}/download-all",
+                    }
+                )
+                self._save_job(completed)
+            except Exception as exc:
+                logger.exception("Job %s failed", job_id)
+                self._mark_failed(job_id, str(exc))
 
     def _mark_failed(self, job_id: str, error_message: str) -> None:
         current = self.get_job(job_id)

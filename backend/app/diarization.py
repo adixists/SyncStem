@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import logging
 from pathlib import Path
 import threading
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 import soundfile as sf
@@ -89,6 +89,8 @@ class DiarizationEngine:
                 )
 
             pipeline.to(self.device)
+            if self.device.type == "cuda":
+                torch.set_float32_matmul_precision("high")
             self._pipeline = pipeline
             return self._pipeline
 
@@ -98,6 +100,7 @@ class DiarizationEngine:
         num_speakers: Optional[int] = None,
         min_speakers: Optional[int] = 2,
         max_speakers: Optional[int] = 6,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> list[RawDiarizationSegment]:
         """Run diarization on a 16 kHz mono WAV file and return sorted speaker turns."""
         pipeline = self._load_pipeline()
@@ -111,7 +114,12 @@ class DiarizationEngine:
             if max_speakers is not None:
                 kwargs["max_speakers"] = int(max_speakers)
 
-        logger.info("Running diarization on %s with params=%s", wav_16k_mono_path.name, kwargs)
+        logger.info(
+            "Running diarization on %s (device=%s) with params=%s",
+            wav_16k_mono_path.name,
+            self.device,
+            kwargs,
+        )
         # Preload WAV in-memory as (channel, time) float32 tensor so pyannote.audio 4.x
         # bypasses torchcodec (which requires shared FFmpeg DLLs on Windows).
         audio_np, sample_rate = sf.read(str(wav_16k_mono_path), dtype="float32", always_2d=True)
@@ -121,7 +129,46 @@ class DiarizationEngine:
             "sample_rate": int(sample_rate),
             "uri": wav_16k_mono_path.stem,
         }
-        output = pipeline(audio_input, **kwargs)
+
+        last_reported_pct = -1
+
+        def diarization_hook(
+            step_name: str,
+            step_artefact: Any = None,
+            file: Any = None,
+            total: Optional[int] = None,
+            completed: Optional[int] = None,
+        ) -> None:
+            nonlocal last_reported_pct
+            if progress_cb is None:
+                return
+
+            pct: Optional[int] = None
+            msg = ""
+            if step_name == "segmentation" and total:
+                frac = min(1.0, max(0.0, (completed or 0) / max(1, total)))
+                pct = 35 + int(frac * 11)  # 35% -> 46%
+                msg = f"AI Speaker Detection: segmentation ({completed or 0}/{total})..."
+            elif step_name == "embeddings" and total:
+                frac = min(1.0, max(0.0, (completed or 0) / max(1, total)))
+                pct = 46 + int(frac * 16)  # 46% -> 62%
+                msg = f"AI Speaker Detection: voice embeddings ({completed or 0}/{total})..."
+            elif step_name == "discrete_diarization":
+                pct = 63
+                msg = "AI Speaker Detection: clustering speaker turns..."
+
+            if pct is not None and pct > last_reported_pct:
+                last_reported_pct = pct
+                progress_cb(pct, msg)
+
+        try:
+            try:
+                output = pipeline(audio_input, hook=diarization_hook, **kwargs)
+            except TypeError:
+                output = pipeline(audio_input, **kwargs)
+        finally:
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
 
         # Support both pyannote 4.x DiarizeOutput (`.speaker_diarization`) and 3.x Annotation.
         annotation = getattr(output, "speaker_diarization", output)

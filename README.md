@@ -150,6 +150,8 @@ Activate the virtual environment:
 Install dependencies and run Uvicorn:
 ```bash
 pip install -r requirements.txt
+# Optional (recommended for NVIDIA GPUs): install CUDA-enabled PyTorch for 10-25x faster diarization
+# pip install --force-reinstall torch==2.11.0+cu128 torchaudio==2.11.0+cu128 --index-url https://download.pytorch.org/whl/cu128
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
