@@ -6,6 +6,8 @@ from pathlib import Path
 import threading
 from typing import Any, Optional
 
+import numpy as np
+import soundfile as sf
 import torch
 
 from app.config import get_settings, resolve_torch_device
@@ -110,7 +112,16 @@ class DiarizationEngine:
                 kwargs["max_speakers"] = int(max_speakers)
 
         logger.info("Running diarization on %s with params=%s", wav_16k_mono_path.name, kwargs)
-        output = pipeline(str(wav_16k_mono_path), **kwargs)
+        # Preload WAV in-memory as (channel, time) float32 tensor so pyannote.audio 4.x
+        # bypasses torchcodec (which requires shared FFmpeg DLLs on Windows).
+        audio_np, sample_rate = sf.read(str(wav_16k_mono_path), dtype="float32", always_2d=True)
+        waveform = torch.from_numpy(np.ascontiguousarray(audio_np.T))
+        audio_input = {
+            "waveform": waveform,
+            "sample_rate": int(sample_rate),
+            "uri": wav_16k_mono_path.stem,
+        }
+        output = pipeline(audio_input, **kwargs)
 
         # Support both pyannote 4.x DiarizeOutput (`.speaker_diarization`) and 3.x Annotation.
         annotation = getattr(output, "speaker_diarization", output)
