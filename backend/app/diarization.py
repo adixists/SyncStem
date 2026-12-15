@@ -1,0 +1,132 @@
+"""Speaker diarization wrapper around pyannote/speaker-diarization-community-1."""
+
+from dataclasses import dataclass
+import logging
+from pathlib import Path
+import threading
+from typing import Any, Optional
+
+import torch
+
+from app.config import get_settings, resolve_torch_device
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RawDiarizationSegment:
+    """Unprocessed speaker turn emitted by the diarization model."""
+
+    start_sec: float
+    end_sec: float
+    speaker_label: str
+
+
+class DiarizationEngine:
+    """Lazy-loading thread-safe wrapper for pyannote speaker diarization."""
+
+    def __init__(
+        self,
+        model_id: Optional[str] = None,
+        hf_token: Optional[str] = None,
+        device_preference: Optional[str] = None,
+    ) -> None:
+        settings = get_settings()
+        self.model_id = model_id or settings.diarization_model
+        self.hf_token = hf_token or settings.hf_token
+        self.device_preference = device_preference or settings.voicestem_device
+        self._pipeline: Any = None
+        self._device: Optional[torch.device] = None
+        self._lock = threading.Lock()
+
+    @property
+    def device(self) -> torch.device:
+        if self._device is None:
+            self._device = resolve_torch_device(self.device_preference)
+        return self._device
+
+    def _load_pipeline(self) -> Any:
+        if self._pipeline is not None:
+            return self._pipeline
+
+        with self._lock:
+            if self._pipeline is not None:
+                return self._pipeline
+
+            if not self.hf_token or self.hf_token == "hf_your_token_here":
+                raise RuntimeError(
+                    "HF_TOKEN is missing or not configured. Set a valid Hugging Face token in .env "
+                    f"and accept the terms for {self.model_id}."
+                )
+
+            try:
+                from pyannote.audio import Pipeline
+            except ImportError as exc:
+                raise RuntimeError(
+                    "pyannote.audio is not installed. Run `pip install -r requirements.txt`."
+                ) from exc
+
+            logger.info("Loading diarization pipeline %s on device=%s", self.model_id, self.device)
+            try:
+                # pyannote.audio >= 4.x uses `token=`, while 3.x uses `use_auth_token=`.
+                try:
+                    pipeline = Pipeline.from_pretrained(self.model_id, token=self.hf_token)
+                except TypeError:
+                    pipeline = Pipeline.from_pretrained(self.model_id, use_auth_token=self.hf_token)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Failed to load '{self.model_id}' from Hugging Face. Ensure HF_TOKEN is valid "
+                    f"and you have accepted the model conditions at https://huggingface.co/{self.model_id}. "
+                    f"Original error: {exc}"
+                ) from exc
+
+            if pipeline is None:
+                raise RuntimeError(
+                    f"Pipeline.from_pretrained('{self.model_id}') returned None. "
+                    "Verify your HF_TOKEN and model access permissions."
+                )
+
+            pipeline.to(self.device)
+            self._pipeline = pipeline
+            return self._pipeline
+
+    def diarize(
+        self,
+        wav_16k_mono_path: Path,
+        num_speakers: Optional[int] = None,
+        min_speakers: Optional[int] = 2,
+        max_speakers: Optional[int] = 6,
+    ) -> list[RawDiarizationSegment]:
+        """Run diarization on a 16 kHz mono WAV file and return sorted speaker turns."""
+        pipeline = self._load_pipeline()
+
+        kwargs: dict[str, Any] = {}
+        if num_speakers is not None:
+            kwargs["num_speakers"] = int(num_speakers)
+        else:
+            if min_speakers is not None:
+                kwargs["min_speakers"] = int(min_speakers)
+            if max_speakers is not None:
+                kwargs["max_speakers"] = int(max_speakers)
+
+        logger.info("Running diarization on %s with params=%s", wav_16k_mono_path.name, kwargs)
+        output = pipeline(str(wav_16k_mono_path), **kwargs)
+
+        # Support both pyannote 4.x DiarizeOutput (`.speaker_diarization`) and 3.x Annotation.
+        annotation = getattr(output, "speaker_diarization", output)
+
+        segments: list[RawDiarizationSegment] = []
+        for turn, _, speaker_label in annotation.itertracks(yield_label=True):
+            start = float(turn.start)
+            end = float(turn.end)
+            if end > start:
+                segments.append(
+                    RawDiarizationSegment(
+                        start_sec=start,
+                        end_sec=end,
+                        speaker_label=str(speaker_label),
+                    )
+                )
+
+        segments.sort(key=lambda s: (s.start_sec, s.end_sec, s.speaker_label))
+        return segments

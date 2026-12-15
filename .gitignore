@@ -1,0 +1,38 @@
+# Python environment
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+.pytest_cache/
+
+# Environment variables
+.env
+backend/.env
+
+# Job storage and temp audio files
+storage/
+backend/storage/
+output_*/
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.zip
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
